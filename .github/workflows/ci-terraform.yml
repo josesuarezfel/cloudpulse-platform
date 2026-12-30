@@ -1,4 +1,4 @@
-name: Terraform Multi-Cloud CI
+name: Terraform Multi-Cloud CI & Security Scan
 
 on:
   push:
@@ -17,7 +17,7 @@ permissions:
 
 jobs:
   validate:
-    name: Format & Validate Azure + AWS Modules
+    name: Format & Validate Azure + AWS Modules and Envs
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -42,3 +42,29 @@ jobs:
         run: |
           terraform init -backend=false
           terraform validate
+
+      - name: Validate Dev Stack
+        working-directory: infra/terraform/environments/dev
+        run: |
+          terraform init -backend=false
+          terraform validate
+
+      - name: Validate Prod Stack
+        working-directory: infra/terraform/environments/prod
+        run: |
+          terraform init -backend=false
+          terraform validate
+
+  iac-security:
+    name: Checkov IaC Security Scan
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Run Checkov Static Analysis
+        uses: bridgecrewio/checkov-action@v12
+        with:
+          directory: infra/terraform
+          framework: terraform
+          soft_fail: true
