@@ -1,0 +1,4 @@
+azure_location  = "spaincentral"
+aws_region      = "eu-west-1"
+unique_suffix   = "cpdev01"
+container_image = "ghcr.io/josesuarezfel/cloudpulse-platform:latest"
