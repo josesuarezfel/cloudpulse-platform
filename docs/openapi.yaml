@@ -1,0 +1,281 @@
+openapi: 3.1.0
+info:
+  title: CloudPulse Platform API
+  version: 1.1.0
+  description: Multi-Cloud Governance, FinOps Intelligence, Terraform Drift Detection, Alerting, and Multi-AZ SLA REST API.
+servers:
+  - url: http://localhost:8080
+    description: Local development server
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+  schemas:
+    LoginRequest:
+      type: object
+      required: [username, password]
+      properties:
+        username: { type: string, example: admin }
+        password: { type: string, example: admin123 }
+    WebhookCreate:
+      type: object
+      required: [name, channel_type, url]
+      properties:
+        name: { type: string, example: Ops Teams Channel }
+        channel_type: { type: string, enum: [teams, slack, json] }
+        url: { type: string, format: uri }
+    ResourceCreate:
+      type: object
+      required: [name, provider]
+      properties:
+        name: { type: string }
+        provider: { type: string, enum: [azure, aws] }
+        resource_type: { type: string }
+        sku: { type: string }
+        monthly_cost_eur: { type: number }
+        cpu_avg_pct: { type: number }
+        https_only: { type: boolean }
+        public_access: { type: boolean }
+        rbac_enabled: { type: boolean }
+        backup_enabled: { type: boolean }
+    SlaRequest:
+      type: object
+      required: [components]
+      properties:
+        components:
+          type: array
+          items:
+            type: object
+            required: [name, availability_pct]
+            properties:
+              name: { type: string }
+              availability_pct: { type: number, example: 99.95 }
+              replicas: { type: integer, minimum: 1, default: 1 }
+paths:
+  /api/health:
+    get:
+      summary: Service health probe
+      responses:
+        "200": { description: Healthy service metadata and connector status }
+  /metrics:
+    get:
+      summary: Prometheus exposition metrics
+      responses:
+        "200": { description: Prometheus text/plain metrics }
+  /api/auth/login:
+    post:
+      summary: Authenticate user and issue HS256 JWT
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/LoginRequest" }
+      responses:
+        "200": { description: Signed JWT token and user claims }
+        "401": { description: Invalid credentials }
+  /api/auth/me:
+    get:
+      summary: Current authenticated user claims
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200": { description: Authenticated user profile }
+  /api/connectors:
+    get:
+      summary: List registered Azure and AWS cloud connectors
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200": { description: Connector mode and capabilities }
+  /api/tenants:
+    get:
+      summary: List configured multi-cloud tenants
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200": { description: Tenant list }
+  /api/tenants/{tenant_id}/overview:
+    get:
+      summary: Combined compliance, FinOps, drift, alerts, and audit overview
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - name: tenant_id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200": { description: Executive tenant overview }
+  /api/tenants/{tenant_id}/sync:
+    post:
+      summary: Sync resources and costs from the tenant's cloud connector
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - name: tenant_id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200": { description: Sync counts }
+        "403": { description: Insufficient RBAC permission }
+  /api/tenants/{tenant_id}/resources:
+    get:
+      summary: List tenant cloud resources
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - name: tenant_id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200": { description: Resource list }
+    post:
+      summary: Create or update a cloud resource
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - name: tenant_id
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ResourceCreate" }
+      responses:
+        "201": { description: Saved resource }
+  /api/resources/{resource_id}:
+    delete:
+      summary: Delete a cloud resource (admin only)
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - name: resource_id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200": { description: Resource deleted }
+        "403": { description: Admin role required }
+  /api/tenants/{tenant_id}/audit:
+    post:
+      summary: Run and persist a compliance audit
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - name: tenant_id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "201": { description: Persisted compliance report }
+  /api/tenants/{tenant_id}/alerts:
+    get:
+      summary: List operational alerts for a tenant
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - name: tenant_id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200": { description: Alert list }
+  /api/tenants/{tenant_id}/alerts/evaluate:
+    post:
+      summary: Evaluate alerts and dispatch to configured webhooks
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - name: tenant_id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "201": { description: Created alert IDs and webhook delivery results }
+  /api/alerts/{alert_id}/ack:
+    post:
+      summary: Acknowledge an operational alert
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - name: alert_id
+          in: path
+          required: true
+          schema: { type: integer }
+      responses:
+        "200": { description: Updated alert }
+  /api/tenants/{tenant_id}/webhooks:
+    get:
+      summary: List configured Teams/Slack/JSON webhooks
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - name: tenant_id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200": { description: Webhook list }
+    post:
+      summary: Register a new notification webhook
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - name: tenant_id
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/WebhookCreate" }
+      responses:
+        "201": { description: Created webhook }
+  /api/webhooks/{webhook_id}:
+    delete:
+      summary: Delete a webhook (admin only)
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - name: webhook_id
+          in: path
+          required: true
+          schema: { type: integer }
+      responses:
+        "200": { description: Webhook deleted }
+  /api/tenants/{tenant_id}/export/compliance.csv:
+    get:
+      summary: Download compliance report as CSV
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - name: tenant_id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200": { description: RFC-4180 CSV file }
+  /api/tenants/{tenant_id}/export/finops.csv:
+    get:
+      summary: Download FinOps daily spend and anomalies as CSV
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - name: tenant_id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200": { description: RFC-4180 CSV file }
+  /api/tenants/{tenant_id}/export/report.html:
+    get:
+      summary: Generate printable executive HTML report
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - name: tenant_id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200": { description: Self-contained HTML report }
+  /api/sla/calculate:
+    post:
+      summary: Compute composite series & parallel Multi-AZ SLA
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SlaRequest" }
+      responses:
+        "200": { description: Composite SLA and error budgets }
