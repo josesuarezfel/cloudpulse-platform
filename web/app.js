@@ -164,7 +164,54 @@
     renderDrift(currentOverview.drift);
     await loadWebhooks();
     await loadInventory();
+    await loadEns();
   }
+
+  let currentEnsData = null;
+  const ensLevelSelect = document.getElementById("ensLevelSelect");
+
+  async function loadEns() {
+    currentEnsData = await api(`/api/tenants/${encodeURIComponent(currentTenantId)}/ens?level=all`);
+    const s = currentEnsData.summary;
+    document.getElementById("ensScoreBasico").textContent = `${s.basico.compliance_score_pct}%`;
+    document.getElementById("ensSubBasico").textContent = `${s.basico.passed_checks}/${s.basico.total_checks} controles OK`;
+    document.getElementById("ensScoreMedio").textContent = `${s.medio.compliance_score_pct}%`;
+    document.getElementById("ensSubMedio").textContent = `${s.medio.passed_checks}/${s.medio.total_checks} controles OK`;
+    document.getElementById("ensScoreAlto").textContent = `${s.alto.compliance_score_pct}%`;
+    document.getElementById("ensSubAlto").textContent = `${s.alto.passed_checks}/${s.alto.total_checks} controles OK`;
+    renderEnsTable();
+  }
+
+  function renderEnsTable() {
+    if (!currentEnsData) return;
+    const lvl = ensLevelSelect.value || "medio";
+    const rep = currentEnsData.levels[lvl];
+    const rows = [];
+    for (const r of rep.results) {
+      for (const c of r.checks) {
+        rows.push(`
+          <tr>
+            <td><code>${esc(c.ens_code)}</code></td>
+            <td><span class="badge badge-${c.level === "alto" ? "critical" : c.level === "medio" ? "high" : "medium"}">${esc(c.level.toUpperCase())}</span></td>
+            <td><strong>${esc(r.name)}</strong></td>
+            <td>${esc(c.title)}</td>
+            <td><span class="badge badge-${c.passed ? "ok" : "critical"}">${c.passed ? "PASS" : "FAIL"}</span></td>
+            <td class="muted">${esc(c.remediation || "Conforme")}</td>
+          </tr>`);
+      }
+    }
+    document.getElementById("ensTable").innerHTML =
+      `<table><thead><tr><th>Codigo ENS</th><th>Nivel</th><th>Recurso</th><th>Medida</th><th>Estado</th><th>Remediacion</th></tr></thead><tbody>${rows.join("")}</tbody></table>`;
+  }
+
+  ensLevelSelect.addEventListener("change", renderEnsTable);
+  document.getElementById("exportEnsCsvBtn").addEventListener("click", () => {
+    const lvl = ensLevelSelect.value || "medio";
+    downloadAuthenticatedFile(
+      `/api/tenants/${encodeURIComponent(currentTenantId)}/export/ens.csv?level=${encodeURIComponent(lvl)}`,
+      `${currentTenantId}-ens-${lvl}.csv`
+    ).catch((err) => showToast(err.message));
+  });
 
   function renderKpis(data) {
     const c = data.compliance;

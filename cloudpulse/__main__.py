@@ -11,6 +11,7 @@ from cloudpulse.config import AppConfig
 from cloudpulse.db import Database
 from cloudpulse.engines.compliance import evaluate_tenant_compliance
 from cloudpulse.engines.drift import detect_drift
+from cloudpulse.engines.ens import evaluate_ens, evaluate_ens_all_levels
 from cloudpulse.seed import seed_database
 from cloudpulse.server import create_server
 
@@ -36,6 +37,10 @@ def main() -> int:
     drift_p = sub.add_parser("drift", help="Run a CLI Terraform drift scan for a tenant")
     drift_p.add_argument("--tenant", default="azure-eu-prod", help="Tenant ID")
 
+    ens_p = sub.add_parser("ens", help="Run an ENS (RD 311/2022) compliance audit by level")
+    ens_p.add_argument("--tenant", default="azure-eu-prod", help="Tenant ID")
+    ens_p.add_argument("--level", default="all", choices=["basico", "medio", "alto", "all"], help="ENS level")
+
     args = parser.parse_args()
     cfg = AppConfig.from_env()
     cmd = args.command or "serve"
@@ -59,6 +64,18 @@ def main() -> int:
         report = detect_drift(db.list_resources(args.tenant))
         print(json.dumps(report, indent=2))
         return 0 if report["counts"]["drifted"] == 0 else 2
+
+    if cmd == "ens":
+        db = Database(cfg.db_path)
+        seed_database(db)
+        res_list = db.list_resources(args.tenant)
+        if args.level == "all":
+            report = evaluate_ens_all_levels(res_list)
+            print(json.dumps(report["summary"], indent=2))
+            return 0
+        report = evaluate_ens(res_list, args.level)
+        print(json.dumps(report, indent=2))
+        return 0 if report["failed_checks"] == 0 else 2
 
     if cmd == "serve":
         if args.host or args.port:

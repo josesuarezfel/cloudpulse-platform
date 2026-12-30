@@ -91,6 +91,7 @@
       <nav class="tabs" id="tabBar">
         <button class="tab active" data-tab="finops" type="button">FinOps &amp; Cost Anomalies</button>
         <button class="tab" data-tab="compliance" type="button">Governance &amp; Policies</button>
+        <button class="tab" data-tab="ens" type="button">ENS (RD 311/2022)</button>
         <button class="tab" data-tab="alerts" type="button">Alerts Center <span id="alertsCountPill" class="count-pill">0</span></button>
         <button class="tab" data-tab="drift" type="button">Terraform Drift</button>
         <button class="tab" data-tab="inventory" type="button">Cloud Inventory</button>
@@ -152,6 +153,42 @@
             <h3>Recent Persisted Audit Runs</h3>
           </div>
           <div id="auditsHistory"></div>
+        </div>
+      </section>
+
+      <!-- Tab: ENS (RD 311/2022) -->
+      <section id="tab-ens" class="tab-panel hidden">
+        <div class="kpi-grid" style="grid-template-columns: repeat(3, minmax(0, 1fr));">
+          <div class="kpi-card">
+            <span class="kpi-label">ENS Nivel BASICO</span>
+            <div class="kpi-value" id="ensScoreBasico">--%</div>
+            <span class="kpi-sub" id="ensSubBasico">Cargando...</span>
+          </div>
+          <div class="kpi-card">
+            <span class="kpi-label">ENS Nivel MEDIO</span>
+            <div class="kpi-value" id="ensScoreMedio">--%</div>
+            <span class="kpi-sub" id="ensSubMedio">Cargando...</span>
+          </div>
+          <div class="kpi-card">
+            <span class="kpi-label">ENS Nivel ALTO</span>
+            <div class="kpi-value" id="ensScoreAlto">--%</div>
+            <span class="kpi-sub" id="ensSubAlto">Cargando...</span>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <h3>Comprobaciones ENS por Nivel (RD 311/2022)</h3>
+            <div class="head-actions">
+              <select id="ensLevelSelect" class="filter-select">
+                <option value="basico">Nivel BASICO (6 controles/recurso)</option>
+                <option value="medio" selected>Nivel MEDIO (11 controles/recurso)</option>
+                <option value="alto">Nivel ALTO (16 controles/recurso)</option>
+              </select>
+              <button id="exportEnsCsvBtn" class="btn btn-ghost btn-sm" type="button">Exportar ENS CSV</button>
+            </div>
+          </div>
+          <div id="ensTable"></div>
         </div>
       </section>
 

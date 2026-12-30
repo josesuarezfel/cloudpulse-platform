@@ -10,7 +10,7 @@ import uuid
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any, Dict, List, Optional, Tuple
-from urllib.parse import urlparse
+from urllib.parse import parse_qs, urlparse
 
 from cloudpulse import __version__
 from cloudpulse.auth import create_jwt, has_permission, verify_jwt, verify_password
@@ -20,6 +20,7 @@ from cloudpulse.db import Database
 from cloudpulse.engines.alerts import dispatch_webhook, evaluate_alerts
 from cloudpulse.engines.compliance import evaluate_tenant_compliance
 from cloudpulse.engines.drift import detect_drift
+from cloudpulse.engines.ens import VALID_ENS_LEVELS, evaluate_ens, evaluate_ens_all_levels, export_ens_csv
 from cloudpulse.engines.exports import (
     export_compliance_csv,
     export_executive_html_report,
@@ -206,8 +207,8 @@ class CloudPulseHandler(BaseHTTPRequestHandler):
             self._send_json(HTTPStatus.OK, {"logs": self.server.db.list_activity_logs(25)}, "/api/activity")
             return
 
-        # Export endpoints: /api/tenants/{id}/export/{compliance.csv|finops.csv|report.html}
-        m_exp = re.match(r"^/api/tenants/([^/]+)/export/(compliance\.csv|finops\.csv|report\.html)$", path)
+        # Export endpoints: /api/tenants/{id}/export/{compliance.csv|finops.csv|ens.csv|report.html}
+        m_exp = re.match(r"^/api/tenants/([^/]+)/export/(compliance\.csv|finops\.csv|ens\.csv|report\.html)$", path)
         if m_exp:
             tenant_id, exp_kind = m_exp.group(1), m_exp.group(2)
             route_label = f"/api/tenants/:id/export/{exp_kind}"
@@ -227,6 +228,15 @@ class CloudPulseHandler(BaseHTTPRequestHandler):
                 csv_text = export_finops_csv(tenant, analyze_finops(tenant, resources, costs))
                 self._send_text(HTTPStatus.OK, csv_text, "text/csv; charset=utf-8", route_label, f"{tenant_id}-finops.csv")
                 return
+            if exp_kind == "ens.csv":
+                qs = parse_qs(urlparse(self.path).query)
+                lvl = (qs.get("level", ["medio"])[0] or "medio").lower()
+                if lvl not in VALID_ENS_LEVELS:
+                    self._send_json(HTTPStatus.BAD_REQUEST, {"error": "level must be basico, medio, or alto"}, route_label)
+                    return
+                csv_text = export_ens_csv(tenant, evaluate_ens(resources, lvl))
+                self._send_text(HTTPStatus.OK, csv_text, "text/csv; charset=utf-8", route_label, f"{tenant_id}-ens-{lvl}.csv")
+                return
             html_text = export_executive_html_report(
                 tenant,
                 evaluate_tenant_compliance(resources),
@@ -237,7 +247,7 @@ class CloudPulseHandler(BaseHTTPRequestHandler):
             return
 
         # Tenant-scoped GET routes
-        m = re.match(r"^/api/tenants/([^/]+)/(overview|resources|finops|drift|audits|alerts|webhooks)$", path)
+        m = re.match(r"^/api/tenants/([^/]+)/(overview|resources|finops|drift|audits|alerts|webhooks|ens)$", path)
         if m:
             tenant_id, action = m.group(1), m.group(2)
             route_label = f"/api/tenants/:id/{action}"
@@ -249,6 +259,16 @@ class CloudPulseHandler(BaseHTTPRequestHandler):
                 return
 
             resources = self.server.db.list_resources(tenant_id)
+            if action == "ens":
+                qs = parse_qs(urlparse(self.path).query)
+                lvl = (qs.get("level", ["all"])[0] or "all").lower()
+                if lvl == "all":
+                    self._send_json(HTTPStatus.OK, evaluate_ens_all_levels(resources), route_label)
+                elif lvl in VALID_ENS_LEVELS:
+                    self._send_json(HTTPStatus.OK, evaluate_ens(resources, lvl), route_label)
+                else:
+                    self._send_json(HTTPStatus.BAD_REQUEST, {"error": "level must be basico, medio, alto, or all"}, route_label)
+                return
             if action == "resources":
                 self._send_json(HTTPStatus.OK, {"resources": resources}, route_label)
                 return
