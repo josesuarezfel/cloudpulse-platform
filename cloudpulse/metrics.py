@@ -17,6 +17,8 @@ class MetricsRegistry:
         self._http_requests: Counter[tuple[str, str, int]] = Counter()
         self._audits_run = 0
         self._drift_scans = 0
+        self._alerts_generated = 0
+        self._webhooks_dispatched = 0
         self._gauges: Dict[str, float] = {}
 
     def record_http(self, method: str, path_group: str, status: int) -> None:
@@ -30,6 +32,14 @@ class MetricsRegistry:
     def inc_drift_scans(self) -> None:
         with self._lock:
             self._drift_scans += 1
+
+    def inc_alerts(self, count: int = 1) -> None:
+        with self._lock:
+            self._alerts_generated += count
+
+    def inc_webhooks(self, count: int = 1) -> None:
+        with self._lock:
+            self._webhooks_dispatched += count
 
     def set_gauge(self, name: str, value: float) -> None:
         with self._lock:
@@ -46,6 +56,12 @@ class MetricsRegistry:
             "# HELP cloudpulse_drift_scans_total Total Terraform drift scans executed.",
             "# TYPE cloudpulse_drift_scans_total counter",
             f"cloudpulse_drift_scans_total {self._drift_scans}",
+            "# HELP cloudpulse_alerts_generated_total Total operational alerts generated.",
+            "# TYPE cloudpulse_alerts_generated_total counter",
+            f"cloudpulse_alerts_generated_total {self._alerts_generated}",
+            "# HELP cloudpulse_webhooks_dispatched_total Total webhook notifications dispatched.",
+            "# TYPE cloudpulse_webhooks_dispatched_total counter",
+            f"cloudpulse_webhooks_dispatched_total {self._webhooks_dispatched}",
             "# HELP cloudpulse_http_requests_total HTTP requests partitioned by method, route, and status.",
             "# TYPE cloudpulse_http_requests_total counter",
         ]

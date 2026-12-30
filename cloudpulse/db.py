@@ -83,9 +83,34 @@ CREATE TABLE IF NOT EXISTS activity_logs (
     created_at TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS alerts (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    tenant_id TEXT NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+    category TEXT NOT NULL,
+    severity TEXT NOT NULL,
+    title TEXT NOT NULL,
+    resource_id TEXT NOT NULL DEFAULT '',
+    details TEXT NOT NULL DEFAULT '',
+    acknowledged INTEGER NOT NULL DEFAULT 0,
+    acknowledged_by TEXT NOT NULL DEFAULT '',
+    acknowledged_at TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS webhooks (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    tenant_id TEXT NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+    name TEXT NOT NULL,
+    channel_type TEXT NOT NULL CHECK (channel_type IN ('teams', 'slack', 'json')),
+    url TEXT NOT NULL,
+    enabled INTEGER NOT NULL DEFAULT 1,
+    created_at TEXT NOT NULL
+);
+
 CREATE INDEX IF NOT EXISTS idx_resources_tenant ON resources(tenant_id);
 CREATE INDEX IF NOT EXISTS idx_costs_tenant_date ON cost_records(tenant_id, record_date);
 CREATE INDEX IF NOT EXISTS idx_audits_tenant ON audit_runs(tenant_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_alerts_tenant ON alerts(tenant_id, acknowledged);
 """
 
 
@@ -352,3 +377,94 @@ class Database:
                 (limit,),
             ).fetchall()
             return [dict(r) for r in rows]
+
+    # --- Alerts ---
+    def create_alert(self, alert: Dict[str, Any]) -> int:
+        with self.connect() as conn:
+            cur = conn.execute(
+                """
+                INSERT INTO alerts (tenant_id, category, severity, title, resource_id, details, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    alert["tenant_id"],
+                    alert["category"],
+                    alert["severity"],
+                    alert["title"],
+                    alert.get("resource_id", ""),
+                    alert.get("details", ""),
+                    utc_now(),
+                ),
+            )
+            return int(cur.lastrowid)
+
+    def list_alerts(self, tenant_id: str, include_acknowledged: bool = True) -> List[Dict[str, Any]]:
+        with self.connect() as conn:
+            if include_acknowledged:
+                rows = conn.execute(
+                    "SELECT * FROM alerts WHERE tenant_id = ? ORDER BY acknowledged ASC, id DESC LIMIT 100",
+                    (tenant_id,),
+                ).fetchall()
+            else:
+                rows = conn.execute(
+                    "SELECT * FROM alerts WHERE tenant_id = ? AND acknowledged = 0 ORDER BY id DESC LIMIT 100",
+                    (tenant_id,),
+                ).fetchall()
+        out = []
+        for r in rows:
+            item = dict(r)
+            item["acknowledged"] = bool(item["acknowledged"])
+            out.append(item)
+        return out
+
+    def acknowledge_alert(self, alert_id: int, actor: str) -> Optional[Dict[str, Any]]:
+        with self.connect() as conn:
+            cur = conn.execute(
+                """
+                UPDATE alerts
+                SET acknowledged = 1, acknowledged_by = ?, acknowledged_at = ?
+                WHERE id = ?
+                """,
+                (actor, utc_now(), alert_id),
+            )
+            if cur.rowcount == 0:
+                return None
+            row = conn.execute("SELECT * FROM alerts WHERE id = ?", (alert_id,)).fetchone()
+            if not row:
+                return None
+            item = dict(row)
+            item["acknowledged"] = bool(item["acknowledged"])
+            return item
+
+    # --- Webhooks ---
+    def create_webhook(self, tenant_id: str, name: str, channel_type: str, url: str) -> Dict[str, Any]:
+        with self.connect() as conn:
+            cur = conn.execute(
+                """
+                INSERT INTO webhooks (tenant_id, name, channel_type, url, enabled, created_at)
+                VALUES (?, ?, ?, ?, 1, ?)
+                """,
+                (tenant_id, name, channel_type, url, utc_now()),
+            )
+            row = conn.execute("SELECT * FROM webhooks WHERE id = ?", (int(cur.lastrowid),)).fetchone()
+            item = dict(row)
+            item["enabled"] = bool(item["enabled"])
+            return item
+
+    def list_webhooks(self, tenant_id: str) -> List[Dict[str, Any]]:
+        with self.connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM webhooks WHERE tenant_id = ? ORDER BY id DESC",
+                (tenant_id,),
+            ).fetchall()
+        out = []
+        for r in rows:
+            item = dict(r)
+            item["enabled"] = bool(item["enabled"])
+            out.append(item)
+        return out
+
+    def delete_webhook(self, webhook_id: int) -> bool:
+        with self.connect() as conn:
+            cur = conn.execute("DELETE FROM webhooks WHERE id = ?", (webhook_id,))
+            return cur.rowcount > 0
