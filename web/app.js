@@ -5,6 +5,7 @@
   let currentUser = null;
   let currentTenantId = "";
   let currentOverview = null;
+  let currentResources = [];
 
   const loginView = document.getElementById("loginView");
   const appView = document.getElementById("appView");
@@ -14,12 +15,20 @@
   const passwordInput = document.getElementById("passwordInput");
   const tenantSelect = document.getElementById("tenantSelect");
   const userBadge = document.getElementById("userBadge");
+  const syncCloudBtn = document.getElementById("syncCloudBtn");
   const runAuditBtn = document.getElementById("runAuditBtn");
+  const exportReportBtn = document.getElementById("exportReportBtn");
+  const themeToggleBtn = document.getElementById("themeToggleBtn");
   const logoutBtn = document.getElementById("logoutBtn");
   const openAddResourceBtn = document.getElementById("openAddResourceBtn");
   const resourceModal = document.getElementById("resourceModal");
   const resourceForm = document.getElementById("resourceForm");
   const closeModalBtn = document.getElementById("closeModalBtn");
+  const findingsSearch = document.getElementById("findingsSearch");
+  const severityFilter = document.getElementById("severityFilter");
+  const inventorySearch = document.getElementById("inventorySearch");
+  const evaluateAlertsBtn = document.getElementById("evaluateAlertsBtn");
+  const webhookForm = document.getElementById("webhookForm");
   const toastEl = document.getElementById("toast");
 
   function showToast(msg) {
@@ -36,6 +45,18 @@
       .replace(/"/g, "&quot;");
   }
 
+  // Theme Toggle
+  function applyTheme(theme) {
+    document.documentElement.setAttribute("data-theme", theme);
+    themeToggleBtn.textContent = theme === "dark" ? "Light" : "Dark";
+    localStorage.setItem("cp_theme", theme);
+  }
+  applyTheme(localStorage.getItem("cp_theme") || "dark");
+  themeToggleBtn.addEventListener("click", () => {
+    const next = document.documentElement.getAttribute("data-theme") === "dark" ? "light" : "dark";
+    applyTheme(next);
+  });
+
   async function api(path, options = {}) {
     const headers = { "Content-Type": "application/json", ...(options.headers || {}) };
     if (token) headers.Authorization = `Bearer ${token}`;
@@ -43,6 +64,23 @@
     const data = await res.json().catch(() => ({}));
     if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
     return data;
+  }
+
+  async function downloadAuthenticatedFile(path, filename, openInTab = false) {
+    const res = await fetch(path, { headers: { Authorization: `Bearer ${token}` } });
+    if (!res.ok) throw new Error(`Export failed (HTTP ${res.status})`);
+    const text = await res.text();
+    const ctype = res.headers.get("Content-Type") || "text/plain";
+    const blob = new Blob([text], { type: ctype });
+    const url = URL.createObjectURL(blob);
+    if (openInTab) {
+      window.open(url, "_blank");
+    } else {
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = filename;
+      a.click();
+    }
   }
 
   // Demo credential pills
@@ -87,8 +125,12 @@
       const me = await api("/api/auth/me");
       currentUser = me.user;
       userBadge.textContent = `${currentUser.sub} (${currentUser.role})`;
-      runAuditBtn.disabled = currentUser.role === "viewer";
-      openAddResourceBtn.classList.toggle("hidden", currentUser.role === "viewer");
+      const isViewer = currentUser.role === "viewer";
+      runAuditBtn.disabled = isViewer;
+      syncCloudBtn.disabled = isViewer;
+      evaluateAlertsBtn.disabled = isViewer;
+      openAddResourceBtn.classList.toggle("hidden", isViewer);
+      webhookForm.classList.toggle("hidden", isViewer);
 
       const tRes = await api("/api/tenants");
       tenantSelect.innerHTML = tRes.tenants
@@ -118,7 +160,9 @@
     renderKpis(currentOverview);
     renderFinops(currentOverview.finops);
     renderCompliance(currentOverview.compliance, currentOverview.recent_audits);
+    renderAlerts(currentOverview.alerts || []);
     renderDrift(currentOverview.drift);
+    await loadWebhooks();
     await loadInventory();
   }
 
@@ -142,13 +186,12 @@
     document.getElementById("kpiDrift").textContent = `${d.sync_pct}%`;
     document.getElementById("kpiDriftSub").textContent =
       `${d.counts.drifted} drifted, ${d.counts.unmanaged} unmanaged`;
+
+    document.getElementById("alertsCountPill").textContent = String(data.unacknowledged_alerts || 0);
   }
 
   function renderFinops(f) {
-    document.getElementById("anomalyBadge").textContent =
-      `${f.anomalies.length} anomaly(ies) detected`;
-
-    // Render SVG Bar Chart
+    document.getElementById("anomalyBadge").textContent = `${f.anomalies.length} anomaly(ies)`;
     const series = f.daily_series || [];
     const anomalyDates = new Set(f.anomalies.map((a) => a.date));
     const maxVal = Math.max(...series.map((s) => s.amount_eur), 1);
@@ -168,15 +211,13 @@
               <title>${pt.date}: ${pt.amount_eur} EUR</title>
             </rect>
             ${i % 4 === 0 ? `<text x="${x}" y="${h - 6}" fill="#94a3b8" font-size="10">${pt.date.slice(5)}</text>` : ""}
-          </g>
-        `;
+          </g>`;
       })
       .join("");
 
     document.getElementById("costChart").innerHTML =
       `<svg viewBox="0 0 ${w} ${h}" width="100%" height="190">${bars}</svg>`;
 
-    // Service breakdown
     const maxSvc = Math.max(...f.service_breakdown.map((s) => s.total_eur), 1);
     document.getElementById("serviceBreakdown").innerHTML = f.service_breakdown
       .map((s) => {
@@ -185,12 +226,10 @@
           <div class="bar-row">
             <div class="bar-top"><span>${esc(s.service)}</span><strong>${s.total_eur} EUR</strong></div>
             <div class="bar-track"><div class="bar-fill" style="width:${pct}%"></div></div>
-          </div>
-        `;
+          </div>`;
       })
       .join("");
 
-    // Right-sizing recommendations
     const recBox = document.getElementById("recommendationsBox");
     if (!f.recommendations.length) {
       recBox.innerHTML = '<p class="muted">No underutilized resources found. Great FinOps hygiene!</p>';
@@ -220,9 +259,14 @@
     document.getElementById("severitySummary").textContent =
       `Critical: ${c.severity_counts.critical} | High: ${c.severity_counts.high} | Medium: ${c.severity_counts.medium}`;
 
+    const q = (findingsSearch.value || "").trim().toLowerCase();
+    const sev = severityFilter.value;
     const rows = [];
     for (const r of c.results) {
       for (const f of r.findings) {
+        if (sev !== "all" && f.severity !== sev) continue;
+        const hay = `${f.rule_id} ${r.name} ${f.message}`.toLowerCase();
+        if (q && !hay.includes(q)) continue;
         rows.push(`
           <tr>
             <td><code>${esc(f.rule_id)}</code></td>
@@ -230,14 +274,13 @@
             <td><strong>${esc(r.name)}</strong></td>
             <td>${esc(f.message)}</td>
             <td class="muted">${esc(f.remediation)}</td>
-          </tr>
-        `);
+          </tr>`);
       }
     }
 
     document.getElementById("findingsTable").innerHTML = rows.length
       ? `<table><thead><tr><th>Rule</th><th>Severity</th><th>Resource</th><th>Finding</th><th>Remediation</th></tr></thead><tbody>${rows.join("")}</tbody></table>`
-      : '<p class="muted">All resources pass every governance policy.</p>';
+      : '<p class="muted">No matching findings.</p>';
 
     document.getElementById("auditsHistory").innerHTML = audits.length
       ? `<table><thead><tr><th>Run ID</th><th>Triggered By</th><th>Score</th><th>Critical</th><th>Timestamp</th></tr></thead><tbody>
@@ -247,8 +290,123 @@
             )
             .join("")}
         </tbody></table>`
-      : '<p class="muted">No audit runs persisted yet. Click "Run Compliance Audit" in the top bar.</p>';
+      : '<p class="muted">No audit runs persisted yet. Click "Run Compliance Audit".</p>';
   }
+
+  findingsSearch.addEventListener("input", () => {
+    if (currentOverview) renderCompliance(currentOverview.compliance, currentOverview.recent_audits);
+  });
+  severityFilter.addEventListener("change", () => {
+    if (currentOverview) renderCompliance(currentOverview.compliance, currentOverview.recent_audits);
+  });
+
+  function renderAlerts(alerts) {
+    const box = document.getElementById("alertsList");
+    const canAck = currentUser && currentUser.role !== "viewer";
+    if (!alerts.length) {
+      box.innerHTML = '<p class="muted">No alerts recorded yet. Click "Evaluate & Dispatch" to run alert rules.</p>';
+      return;
+    }
+    box.innerHTML = alerts
+      .map(
+        (a) => `
+      <div class="drift-item">
+        <div class="drift-top">
+          <div>
+            <span class="badge badge-${esc(a.severity)}">${esc(a.severity)}</span>
+            <strong style="margin-left:6px;">${esc(a.title)}</strong>
+          </div>
+          ${
+            a.acknowledged
+              ? `<span class="badge badge-ok">Ack by ${esc(a.acknowledged_by)}</span>`
+              : canAck
+              ? `<button class="btn btn-ghost btn-sm ack-btn" data-id="${a.id}">Acknowledge</button>`
+              : `<span class="badge badge-warning">Open</span>`
+          }
+        </div>
+        <div class="muted">${esc(a.details)}</div>
+      </div>`
+      )
+      .join("");
+
+    box.querySelectorAll(".ack-btn").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        try {
+          await api(`/api/alerts/${btn.dataset.id}/ack`, { method: "POST", body: "{}" });
+          showToast(`Alert #${btn.dataset.id} acknowledged`);
+          await loadOverview();
+        } catch (err) {
+          showToast(err.message);
+        }
+      });
+    });
+  }
+
+  async function loadWebhooks() {
+    const res = await api(`/api/tenants/${encodeURIComponent(currentTenantId)}/webhooks`);
+    const canDel = currentUser && currentUser.role === "admin";
+    const box = document.getElementById("webhooksList");
+    if (!res.webhooks.length) {
+      box.innerHTML = '<p class="muted">No notification webhooks configured for this tenant.</p>';
+      return;
+    }
+    box.innerHTML = res.webhooks
+      .map(
+        (w) => `
+      <div class="drift-item">
+        <div class="drift-top">
+          <div><code>${esc(w.channel_type.toUpperCase())}</code> <strong>${esc(w.name)}</strong></div>
+          ${canDel ? `<button class="btn btn-danger btn-sm del-wh" data-id="${w.id}">Delete</button>` : ""}
+        </div>
+        <div class="muted">${esc(w.url)}</div>
+      </div>`
+      )
+      .join("");
+
+    box.querySelectorAll(".del-wh").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        try {
+          await api(`/api/webhooks/${btn.dataset.id}`, { method: "DELETE" });
+          showToast("Webhook deleted");
+          await loadWebhooks();
+        } catch (err) {
+          showToast(err.message);
+        }
+      });
+    });
+  }
+
+  webhookForm.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    try {
+      await api(`/api/tenants/${encodeURIComponent(currentTenantId)}/webhooks`, {
+        method: "POST",
+        body: JSON.stringify({
+          name: document.getElementById("whName").value.trim(),
+          channel_type: document.getElementById("whChannel").value,
+          url: document.getElementById("whUrl").value.trim(),
+        }),
+      });
+      webhookForm.reset();
+      showToast("Webhook saved");
+      await loadWebhooks();
+    } catch (err) {
+      showToast(err.message);
+    }
+  });
+
+  evaluateAlertsBtn.addEventListener("click", async () => {
+    try {
+      const res = await api(`/api/tenants/${encodeURIComponent(currentTenantId)}/alerts/evaluate`, {
+        method: "POST",
+        body: "{}",
+      });
+      showToast(`Generated ${res.created_count} alert(s), ${res.webhook_deliveries.length} webhook(s) dispatched`);
+      await loadOverview();
+    } catch (err) {
+      showToast(err.message);
+    }
+  });
 
   function renderDrift(d) {
     document.getElementById("driftList").innerHTML = d.items
@@ -269,20 +427,28 @@
             </div>
             ${diffsHtml}
             <div class="muted">${esc(item.suggestion)}</div>
-          </div>
-        `;
+          </div>`;
       })
       .join("");
   }
 
   async function loadInventory() {
     const res = await api(`/api/tenants/${encodeURIComponent(currentTenantId)}/resources`);
+    currentResources = res.resources || [];
+    renderInventoryTable();
+  }
+
+  function renderInventoryTable() {
+    const q = (inventorySearch.value || "").trim().toLowerCase();
+    const list = q
+      ? currentResources.filter((r) => `${r.name} ${r.resource_type} ${r.sku}`.toLowerCase().includes(q))
+      : currentResources;
     const canDelete = currentUser && currentUser.role === "admin";
     document.getElementById("inventoryTable").innerHTML = `
       <table>
         <thead><tr><th>Name</th><th>Provider</th><th>Type</th><th>SKU</th><th>Cost / Mo</th><th>CPU</th>${canDelete ? "<th>Action</th>" : ""}</tr></thead>
         <tbody>
-          ${res.resources
+          ${list
             .map(
               (r) => `
             <tr>
@@ -312,7 +478,19 @@
     });
   }
 
-  // Run Audit
+  inventorySearch.addEventListener("input", renderInventoryTable);
+
+  // Topbar Actions & Exports
+  syncCloudBtn.addEventListener("click", async () => {
+    try {
+      const res = await api(`/api/tenants/${encodeURIComponent(currentTenantId)}/sync`, { method: "POST", body: "{}" });
+      showToast(`Synced ${res.resources_synced} resource(s) via ${res.provider.toUpperCase()} (${res.mode})`);
+      await loadOverview();
+    } catch (err) {
+      showToast(err.message);
+    }
+  });
+
   runAuditBtn.addEventListener("click", async () => {
     try {
       const res = await api(`/api/tenants/${encodeURIComponent(currentTenantId)}/audit`, { method: "POST" });
@@ -321,6 +499,28 @@
     } catch (err) {
       showToast(err.message);
     }
+  });
+
+  exportReportBtn.addEventListener("click", () => {
+    downloadAuthenticatedFile(
+      `/api/tenants/${encodeURIComponent(currentTenantId)}/export/report.html`,
+      `${currentTenantId}-report.html`,
+      true
+    ).catch((err) => showToast(err.message));
+  });
+
+  document.getElementById("exportComplianceCsvBtn").addEventListener("click", () => {
+    downloadAuthenticatedFile(
+      `/api/tenants/${encodeURIComponent(currentTenantId)}/export/compliance.csv`,
+      `${currentTenantId}-compliance.csv`
+    ).catch((err) => showToast(err.message));
+  });
+
+  document.getElementById("exportFinopsCsvBtn").addEventListener("click", () => {
+    downloadAuthenticatedFile(
+      `/api/tenants/${encodeURIComponent(currentTenantId)}/export/finops.csv`,
+      `${currentTenantId}-finops.csv`
+    ).catch((err) => showToast(err.message));
   });
 
   // Add Resource Modal

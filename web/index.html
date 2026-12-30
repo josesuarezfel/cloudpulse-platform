@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-theme="dark">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
@@ -52,8 +52,11 @@
         <select id="tenantSelect" class="tenant-select" aria-label="Select Cloud Tenant"></select>
       </div>
       <div class="topbar-right">
+        <button id="syncCloudBtn" class="btn btn-ghost btn-sm" type="button" title="Sync resources via cloud connector">Sync Cloud</button>
         <button id="runAuditBtn" class="btn btn-primary btn-sm" type="button">Run Compliance Audit</button>
+        <button id="exportReportBtn" class="btn btn-ghost btn-sm" type="button" title="Open printable executive report">HTML Report</button>
         <a href="/metrics" target="_blank" class="btn btn-ghost btn-sm">/metrics</a>
+        <button id="themeToggleBtn" class="btn btn-ghost btn-sm" type="button" title="Toggle Light/Dark theme">Light</button>
         <span id="userBadge" class="role-badge">admin</span>
         <button id="logoutBtn" class="btn btn-ghost btn-sm" type="button">Logout</button>
       </div>
@@ -88,6 +91,7 @@
       <nav class="tabs" id="tabBar">
         <button class="tab active" data-tab="finops" type="button">FinOps &amp; Cost Anomalies</button>
         <button class="tab" data-tab="compliance" type="button">Governance &amp; Policies</button>
+        <button class="tab" data-tab="alerts" type="button">Alerts Center <span id="alertsCountPill" class="count-pill">0</span></button>
         <button class="tab" data-tab="drift" type="button">Terraform Drift</button>
         <button class="tab" data-tab="inventory" type="button">Cloud Inventory</button>
         <button class="tab" data-tab="sla" type="button">Multi-AZ SLA Calculator</button>
@@ -99,7 +103,10 @@
           <div class="card">
             <div class="card-head">
               <h3>21-Day Spend Trend &amp; Z-Score Anomalies</h3>
-              <span class="muted" id="anomalyBadge">0 anomalies</span>
+              <div class="head-actions">
+                <span class="muted" id="anomalyBadge">0 anomalies</span>
+                <button id="exportFinopsCsvBtn" class="btn btn-ghost btn-sm" type="button">Export FinOps CSV</button>
+              </div>
             </div>
             <div id="costChart" class="chart-box"></div>
           </div>
@@ -125,8 +132,18 @@
         <div class="card">
           <div class="card-head">
             <h3>Policy-as-Code Findings</h3>
-            <span class="muted" id="severitySummary"></span>
+            <div class="head-actions">
+              <input id="findingsSearch" class="search-input" type="text" placeholder="Filter by rule or resource..." />
+              <select id="severityFilter" class="filter-select">
+                <option value="all">All Severities</option>
+                <option value="critical">Critical</option>
+                <option value="high">High</option>
+                <option value="medium">Medium</option>
+              </select>
+              <button id="exportComplianceCsvBtn" class="btn btn-ghost btn-sm" type="button">Export CSV</button>
+            </div>
           </div>
+          <div class="muted" id="severitySummary"></div>
           <div id="findingsTable"></div>
         </div>
 
@@ -135,6 +152,36 @@
             <h3>Recent Persisted Audit Runs</h3>
           </div>
           <div id="auditsHistory"></div>
+        </div>
+      </section>
+
+      <!-- Tab: Alerts Center -->
+      <section id="tab-alerts" class="tab-panel hidden">
+        <div class="panel-grid">
+          <div class="card">
+            <div class="card-head">
+              <h3>Operational Alerts</h3>
+              <button id="evaluateAlertsBtn" class="btn btn-primary btn-sm" type="button">Evaluate &amp; Dispatch</button>
+            </div>
+            <div id="alertsList"></div>
+          </div>
+
+          <div class="card">
+            <div class="card-head">
+              <h3>Notification Webhooks (Teams / Slack / JSON)</h3>
+            </div>
+            <form id="webhookForm" class="webhook-form">
+              <input id="whName" type="text" placeholder="Channel name (e.g. Ops Teams)" required />
+              <select id="whChannel">
+                <option value="teams">Microsoft Teams</option>
+                <option value="slack">Slack</option>
+                <option value="json">Generic JSON</option>
+              </select>
+              <input id="whUrl" type="url" placeholder="https://webhook.endpoint/..." required />
+              <button type="submit" class="btn btn-primary btn-sm">Add Webhook</button>
+            </form>
+            <div id="webhooksList"></div>
+          </div>
         </div>
       </section>
 
@@ -153,7 +200,10 @@
         <div class="card">
           <div class="card-head">
             <h3>Managed Cloud Resources</h3>
-            <button id="openAddResourceBtn" class="btn btn-primary btn-sm" type="button">+ Add Resource</button>
+            <div class="head-actions">
+              <input id="inventorySearch" class="search-input" type="text" placeholder="Search name, type, SKU..." />
+              <button id="openAddResourceBtn" class="btn btn-primary btn-sm" type="button">+ Add Resource</button>
+            </div>
           </div>
           <div id="inventoryTable"></div>
         </div>
