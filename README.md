@@ -28,7 +28,10 @@
 | **Terraform Drift Detection** | Compares live cloud resource attributes against declared Terraform desired state (`in_sync`, `drifted`, `unmanaged`) with import/remediation hints |
 | **Multi-AZ SLA Calculator** | Computes composite series + parallel Multi-AZ availability and monthly/annual error budgets in minutes and hours |
 | **JWT Auth &amp; RBAC** | PBKDF2-SHA256 salted password hashing, HMAC-SHA256 JWT tokens, and 3-tier role enforcement (`admin`, `operator`, `viewer`) |
-| **Observability &amp; Cloud IaC** | Built-in Prometheus `/metrics` endpoint, non-root Docker image, Kubernetes Deployment + HPA, and reusable Azure + AWS Terraform modules |
+| **Pluggable Cloud Connectors** | `AzureConnector` (Resource Graph / Entra / Intune / Cost) and `AWSConnector` (ECS / RDS / S3 / Cost Explorer) with live/demo mode |
+| **Alerting &amp; Webhooks** | Automatic operational alerts with acknowledgement workflow and Microsoft Teams, Slack, and JSON webhook delivery |
+| **Executive Report Exports** | 1-click RFC-4180 CSV (`compliance.csv`, `finops.csv`) and printable HTML executive governance reports (`report.html`) |
+| **Observability &amp; Cloud IaC** | Built-in Prometheus `/metrics` + alert rules, Grafana dashboard JSON, non-root Docker, Kubernetes HPA, Azure + AWS Terraform `dev`/`prod` stacks, and Checkov CI |
 
 ---
 
@@ -92,7 +95,7 @@ python3 -m cloudpulse audit --tenant azure-eu-prod
 # Run a Terraform drift scan from CI/CD
 python3 -m cloudpulse drift --tenant azure-eu-prod
 
-# Run the full unit + live HTTP integration test suite (17 tests)
+# Run the full unit + live HTTP integration test suite (43 tests)
 python3 -m unittest discover -s tests -v
 ```
 
@@ -100,15 +103,19 @@ python3 -m unittest discover -s tests -v
 
 ## Documentation Index
 
+- **[OpenAPI 3.1 Specification](docs/openapi.yaml):** Machine-readable REST API contract
 - **[Architecture Deep Dive](docs/ARCHITECTURE.md):** Layered design, data model, request lifecycle, and telemetry architecture
 - **[REST API Reference](docs/API_REFERENCE.md):** Every endpoint, RBAC rule, JSON schema, and `curl` example
 - **[Security &amp; Threat Model](docs/SECURITY.md):** Password hashing, JWT signing, RBAC matrix, container &amp; cloud hardening
 - **[FinOps &amp; Compliance Rules](docs/FINOPS_AND_COMPLIANCE.md):** Policy catalog, Z-score anomaly math, right-sizing, and SLA formulas
-- **[Deployment Guide](docs/DEPLOYMENT_GUIDE.md):** Local, Docker Compose, Azure Terraform, AWS Terraform, and Kubernetes
+- **[Deployment Guide](docs/DEPLOYMENT_GUIDE.md):** Local, Docker Compose (Prometheus + Grafana), Azure/AWS Terraform `dev`/`prod`, and Kubernetes
+- **[Contributing Guide](CONTRIBUTING.md)** &amp; **[Changelog](CHANGELOG.md)**
 - **Architecture Decision Records (ADRs):**
   - [ADR-001: Zero-Dependency Python Core](docs/adr/001-zero-dependency-core.md)
   - [ADR-002: Multi-Cloud Terraform Modules](docs/adr/002-multi-cloud-terraform-modules.md)
   - [ADR-003: Stateless JWT &amp; RBAC Security](docs/adr/003-rbac-and-jwt-security.md)
+  - [ADR-004: Alerting Engine &amp; Multi-Channel Webhooks](docs/adr/004-alerting-and-webhook-dispatch.md)
+  - [ADR-005: Pluggable Cloud Connectors](docs/adr/005-pluggable-cloud-connectors.md)
 
 ---
 

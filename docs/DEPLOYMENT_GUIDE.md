@@ -11,13 +11,23 @@ Environment variables:
 - `CLOUDPULSE_JWT_SECRET` (set a strong random secret in production)
 - `CLOUDPULSE_ENV` (`dev`, `staging`, `production`)
 
-## 2. Docker Compose (with Prometheus)
+## 2. Docker Compose (with Prometheus + Alert Rules + Grafana)
 ```bash
 export CLOUDPULSE_JWT_SECRET="$(openssl rand -hex 32)"
 docker compose up -d --build
 ```
 - Web Console &amp; API: `http://localhost:8080`
-- Prometheus UI: `http://localhost:9090` (automatically scrapes `cloudpulse:8080/metrics` every 15s)
+- Prometheus UI &amp; Alert Rules: `http://localhost:9090` (scrapes `cloudpulse:8080/metrics` every 15s and loads `infra/observability/alerts.yml`)
+- Grafana UI: `http://localhost:3000` (dashboard JSON pre-mounted from `infra/observability/grafana-dashboard.json`)
+
+## 3. Multi-Cloud Terraform Environments (`dev` &amp; `prod`)
+Complete multi-cloud root stacks combining both `azure-cloudpulse` and `aws-cloudpulse` are provided under `infra/terraform/environments/dev` and `infra/terraform/environments/prod`:
+```bash
+cd infra/terraform/environments/dev
+cp terraform.tfvars.example terraform.tfvars
+terraform init
+terraform plan
+```
 
 ## 3. Azure Deployment (Terraform + Container Apps)
 Use the reusable module at `infra/terraform/modules/azure-cloudpulse`:

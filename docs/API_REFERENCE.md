@@ -24,17 +24,28 @@ TOKEN=$(curl -sS -X POST http://localhost:8080/api/auth/login \
 | Method | Endpoint | Required Permission | Allowed Roles | Description |
 | :--- | :--- | :--- | :--- | :--- |
 | `GET` | `/api/auth/me` | `read` | All | Current user claims &amp; role |
+| `GET` | `/api/connectors` | `read` | All | List registered Azure &amp; AWS connectors and active mode |
 | `GET` | `/api/tenants` | `read` | All | List configured Azure &amp; AWS tenants |
-| `GET` | `/api/tenants/{id}/overview` | `read` | All | Combined compliance, FinOps, drift, and audit summary |
+| `GET` | `/api/tenants/{id}/overview` | `read` | All | Combined compliance, FinOps, drift, alerts, and audit summary |
 | `GET` | `/api/tenants/{id}/resources` | `read` | All | List tenant cloud resources |
 | `GET` | `/api/tenants/{id}/finops` | `read` | All | Cost trend, Z-score anomalies, budget status, right-sizing |
 | `GET` | `/api/tenants/{id}/drift` | `read` | All | Terraform desired state vs live attribute diffs |
 | `GET` | `/api/tenants/{id}/audits` | `read` | All | Persisted compliance audit history |
+| `GET` | `/api/tenants/{id}/alerts` | `read` | All | List tenant operational alerts |
+| `GET` | `/api/tenants/{id}/webhooks` | `read` | All | List tenant Teams/Slack/JSON notification webhooks |
+| `GET` | `/api/tenants/{id}/export/compliance.csv` | `read` | All | Download RFC-4180 compliance report CSV |
+| `GET` | `/api/tenants/{id}/export/finops.csv` | `read` | All | Download RFC-4180 FinOps spend &amp; anomaly CSV |
+| `GET` | `/api/tenants/{id}/export/report.html` | `read` | All | Generate printable executive HTML report |
 | `GET` | `/api/activity` | `read` | All | Recent user &amp; system activity log |
 | `POST` | `/api/sla/calculate` | `read` | All | Composite series/parallel Multi-AZ SLA calculator |
 | `POST` | `/api/tenants/{id}/audit` | `audit` | `operator`, `admin` | Execute and persist a compliance audit |
+| `POST` | `/api/tenants/{id}/alerts/evaluate` | `audit` | `operator`, `admin` | Evaluate alerts &amp; dispatch to enabled webhooks |
+| `POST` | `/api/alerts/{id}/ack` | `audit` | `operator`, `admin` | Acknowledge an operational alert |
+| `POST` | `/api/tenants/{id}/sync` | `write_resources` | `operator`, `admin` | Sync resources &amp; costs via cloud connector |
 | `POST` | `/api/tenants/{id}/resources` | `write_resources` | `operator`, `admin` | Create or update a cloud resource |
+| `POST` | `/api/tenants/{id}/webhooks` | `write_resources` | `operator`, `admin` | Register a Teams, Slack, or JSON webhook |
 | `DELETE` | `/api/resources/{id}` | `delete_resources` | `admin` | Permanently delete a cloud resource |
+| `DELETE` | `/api/webhooks/{id}` | `delete_resources` | `admin` | Delete a notification webhook |
 
 ---
 
