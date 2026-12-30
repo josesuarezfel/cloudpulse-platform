@@ -9,16 +9,22 @@ import re
 import uuid
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from pathlib import Path
-from typing import Any, Dict, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 from urllib.parse import urlparse
 
 from cloudpulse import __version__
 from cloudpulse.auth import create_jwt, has_permission, verify_jwt, verify_password
 from cloudpulse.config import WEB_DIR, AppConfig
+from cloudpulse.connectors import AWSConnector, AzureConnector, ConnectorRegistry
 from cloudpulse.db import Database
+from cloudpulse.engines.alerts import dispatch_webhook, evaluate_alerts
 from cloudpulse.engines.compliance import evaluate_tenant_compliance
 from cloudpulse.engines.drift import detect_drift
+from cloudpulse.engines.exports import (
+    export_compliance_csv,
+    export_executive_html_report,
+    export_finops_csv,
+)
 from cloudpulse.engines.finops import analyze_finops
 from cloudpulse.engines.sla import calculate_composite_sla
 from cloudpulse.metrics import MetricsRegistry
@@ -28,14 +34,21 @@ logger = logging.getLogger("cloudpulse.server")
 
 
 class CloudPulseServer(ThreadingHTTPServer):
-    """HTTP server holding shared config, database, and metrics registry."""
+    """HTTP server holding shared config, database, connectors, and metrics registry."""
 
     allow_reuse_address = True
 
-    def __init__(self, config: AppConfig, db: Database, metrics: MetricsRegistry) -> None:
+    def __init__(
+        self,
+        config: AppConfig,
+        db: Database,
+        metrics: MetricsRegistry,
+        connectors: ConnectorRegistry,
+    ) -> None:
         self.config = config
         self.db = db
         self.metrics = metrics
+        self.connectors = connectors
         super().__init__((config.host, config.port), CloudPulseHandler)
 
 
@@ -60,11 +73,20 @@ class CloudPulseHandler(BaseHTTPRequestHandler):
         self.wfile.write(raw)
         self.server.metrics.record_http(self.command, route_label, status)
 
-    def _send_text(self, status: int, body: str, content_type: str, route_label: str) -> None:
+    def _send_text(
+        self,
+        status: int,
+        body: str,
+        content_type: str,
+        route_label: str,
+        filename: Optional[str] = None,
+    ) -> None:
         raw = body.encode("utf-8")
         self.send_response(status)
         self._send_security_headers()
         self.send_header("Content-Type", content_type)
+        if filename:
+            self.send_header("Content-Disposition", f'attachment; filename="{filename}"')
         self.send_header("Content-Length", str(len(raw)))
         self.end_headers()
         self.wfile.write(raw)
@@ -142,6 +164,7 @@ class CloudPulseHandler(BaseHTTPRequestHandler):
                     "environment": self.server.config.environment,
                     "tenants": len(self.server.db.list_tenants()),
                     "resources": len(self.server.db.list_resources()),
+                    "connectors": self.server.connectors.list_status(),
                 },
                 "/api/health",
             )
@@ -165,6 +188,12 @@ class CloudPulseHandler(BaseHTTPRequestHandler):
             self._send_json(HTTPStatus.OK, {"user": claims}, "/api/auth/me")
             return
 
+        if path == "/api/connectors":
+            if not self._require_auth("read", "/api/connectors"):
+                return
+            self._send_json(HTTPStatus.OK, {"connectors": self.server.connectors.list_status()}, "/api/connectors")
+            return
+
         if path == "/api/tenants":
             if not self._require_auth("read", "/api/tenants"):
                 return
@@ -177,8 +206,38 @@ class CloudPulseHandler(BaseHTTPRequestHandler):
             self._send_json(HTTPStatus.OK, {"logs": self.server.db.list_activity_logs(25)}, "/api/activity")
             return
 
+        # Export endpoints: /api/tenants/{id}/export/{compliance.csv|finops.csv|report.html}
+        m_exp = re.match(r"^/api/tenants/([^/]+)/export/(compliance\.csv|finops\.csv|report\.html)$", path)
+        if m_exp:
+            tenant_id, exp_kind = m_exp.group(1), m_exp.group(2)
+            route_label = f"/api/tenants/:id/export/{exp_kind}"
+            if not self._require_auth("read", route_label):
+                return
+            tenant = self.server.db.get_tenant(tenant_id)
+            if not tenant:
+                self._send_json(HTTPStatus.NOT_FOUND, {"error": f"Tenant '{tenant_id}' not found"}, route_label)
+                return
+            resources = self.server.db.list_resources(tenant_id)
+            costs = self.server.db.list_cost_records(tenant_id)
+            if exp_kind == "compliance.csv":
+                csv_text = export_compliance_csv(tenant, evaluate_tenant_compliance(resources))
+                self._send_text(HTTPStatus.OK, csv_text, "text/csv; charset=utf-8", route_label, f"{tenant_id}-compliance.csv")
+                return
+            if exp_kind == "finops.csv":
+                csv_text = export_finops_csv(tenant, analyze_finops(tenant, resources, costs))
+                self._send_text(HTTPStatus.OK, csv_text, "text/csv; charset=utf-8", route_label, f"{tenant_id}-finops.csv")
+                return
+            html_text = export_executive_html_report(
+                tenant,
+                evaluate_tenant_compliance(resources),
+                analyze_finops(tenant, resources, costs),
+                detect_drift(resources),
+            )
+            self._send_text(HTTPStatus.OK, html_text, "text/html; charset=utf-8", route_label)
+            return
+
         # Tenant-scoped GET routes
-        m = re.match(r"^/api/tenants/([^/]+)/(overview|resources|finops|drift|audits)$", path)
+        m = re.match(r"^/api/tenants/([^/]+)/(overview|resources|finops|drift|audits|alerts|webhooks)$", path)
         if m:
             tenant_id, action = m.group(1), m.group(2)
             route_label = f"/api/tenants/:id/{action}"
@@ -204,11 +263,18 @@ class CloudPulseHandler(BaseHTTPRequestHandler):
             if action == "audits":
                 self._send_json(HTTPStatus.OK, {"audits": self.server.db.list_audit_runs(tenant_id, 15)}, route_label)
                 return
+            if action == "alerts":
+                self._send_json(HTTPStatus.OK, {"alerts": self.server.db.list_alerts(tenant_id)}, route_label)
+                return
+            if action == "webhooks":
+                self._send_json(HTTPStatus.OK, {"webhooks": self.server.db.list_webhooks(tenant_id)}, route_label)
+                return
             if action == "overview":
                 costs = self.server.db.list_cost_records(tenant_id)
                 compliance = evaluate_tenant_compliance(resources)
                 finops = analyze_finops(tenant, resources, costs)
                 drift = detect_drift(resources)
+                alerts = self.server.db.list_alerts(tenant_id)
                 self._send_json(
                     HTTPStatus.OK,
                     {
@@ -216,6 +282,8 @@ class CloudPulseHandler(BaseHTTPRequestHandler):
                         "compliance": compliance,
                         "finops": finops,
                         "drift": drift,
+                        "alerts": alerts,
+                        "unacknowledged_alerts": sum(1 for a in alerts if not a["acknowledged"]),
                         "recent_audits": self.server.db.list_audit_runs(tenant_id, 5),
                         "activity": self.server.db.list_activity_logs(10),
                     },
@@ -262,6 +330,141 @@ class CloudPulseHandler(BaseHTTPRequestHandler):
                 self._send_json(HTTPStatus.OK, result, "/api/sla/calculate")
             except (ValueError, KeyError, TypeError) as exc:
                 self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)}, "/api/sla/calculate")
+            return
+
+        # POST /api/alerts/{id}/ack
+        m_ack = re.match(r"^/api/alerts/(\d+)/ack$", path)
+        if m_ack:
+            alert_id = int(m_ack.group(1))
+            claims = self._require_auth("audit", "/api/alerts/:id/ack")
+            if not claims:
+                return
+            updated = self.server.db.acknowledge_alert(alert_id, str(claims["sub"]))
+            if not updated:
+                self._send_json(HTTPStatus.NOT_FOUND, {"error": "Alert not found"}, "/api/alerts/:id/ack")
+                return
+            self.server.db.log_activity(str(claims["sub"]), "ack_alert", str(alert_id), updated["title"])
+            self._send_json(HTTPStatus.OK, {"alert": updated}, "/api/alerts/:id/ack")
+            return
+
+        # POST /api/tenants/{id}/sync (connector discovery sync)
+        m_sync = re.match(r"^/api/tenants/([^/]+)/sync$", path)
+        if m_sync:
+            tenant_id = m_sync.group(1)
+            claims = self._require_auth("write_resources", "/api/tenants/:id/sync")
+            if not claims:
+                return
+            tenant = self.server.db.get_tenant(tenant_id)
+            if not tenant:
+                self._send_json(HTTPStatus.NOT_FOUND, {"error": "Tenant not found"}, "/api/tenants/:id/sync")
+                return
+            connector = self.server.connectors.get(tenant["provider"])
+            if not connector:
+                self._send_json(
+                    HTTPStatus.BAD_REQUEST,
+                    {"error": f"No connector registered for provider '{tenant['provider']}'"},
+                    "/api/tenants/:id/sync",
+                )
+                return
+            discovered = connector.sync_resources(tenant_id, tenant["region"])
+            for res in discovered:
+                self.server.db.upsert_resource(res)
+            synced_costs = connector.sync_costs(tenant_id, days=7)
+            for rec in synced_costs:
+                self.server.db.upsert_cost_record(tenant_id, rec["record_date"], rec["service"], rec["amount_eur"])
+            self.server.db.log_activity(
+                str(claims["sub"]),
+                "connector_sync",
+                tenant_id,
+                f"Provider={connector.provider} ({connector.mode}), resources={len(discovered)}, costs={len(synced_costs)}",
+            )
+            self._send_json(
+                HTTPStatus.OK,
+                {
+                    "provider": connector.provider,
+                    "mode": connector.mode,
+                    "resources_synced": len(discovered),
+                    "cost_records_synced": len(synced_costs),
+                },
+                "/api/tenants/:id/sync",
+            )
+            return
+
+        # POST /api/tenants/{id}/alerts/evaluate
+        m_eval = re.match(r"^/api/tenants/([^/]+)/alerts/evaluate$", path)
+        if m_eval:
+            tenant_id = m_eval.group(1)
+            claims = self._require_auth("audit", "/api/tenants/:id/alerts/evaluate")
+            if not claims:
+                return
+            tenant = self.server.db.get_tenant(tenant_id)
+            if not tenant:
+                self._send_json(HTTPStatus.NOT_FOUND, {"error": "Tenant not found"}, "/api/tenants/:id/alerts/evaluate")
+                return
+            resources = self.server.db.list_resources(tenant_id)
+            costs = self.server.db.list_cost_records(tenant_id)
+            new_alerts = evaluate_alerts(
+                tenant,
+                evaluate_tenant_compliance(resources),
+                analyze_finops(tenant, resources, costs),
+                detect_drift(resources),
+            )
+            created_ids: List[int] = []
+            for a in new_alerts:
+                created_ids.append(self.server.db.create_alert(a))
+            self.server.metrics.inc_alerts(len(created_ids))
+
+            # Dispatch to enabled webhooks
+            deliveries: List[Dict[str, Any]] = []
+            webhooks = [w for w in self.server.db.list_webhooks(tenant_id) if w["enabled"]]
+            for wh in webhooks:
+                for a in new_alerts:
+                    ok, code, msg = dispatch_webhook(wh["url"], wh["channel_type"], a)
+                    self.server.metrics.inc_webhooks(1)
+                    deliveries.append(
+                        {"webhook_id": wh["id"], "channel": wh["channel_type"], "ok": ok, "status": code, "message": msg}
+                    )
+
+            self.server.db.log_activity(
+                str(claims["sub"]),
+                "evaluate_alerts",
+                tenant_id,
+                f"Generated {len(created_ids)} alert(s), {len(deliveries)} webhook delivery(ies)",
+            )
+            self._send_json(
+                HTTPStatus.CREATED,
+                {"created_count": len(created_ids), "alert_ids": created_ids, "webhook_deliveries": deliveries},
+                "/api/tenants/:id/alerts/evaluate",
+            )
+            return
+
+        # POST /api/tenants/{id}/webhooks
+        m_wh = re.match(r"^/api/tenants/([^/]+)/webhooks$", path)
+        if m_wh:
+            tenant_id = m_wh.group(1)
+            claims = self._require_auth("write_resources", "/api/tenants/:id/webhooks")
+            if not claims:
+                return
+            if not self.server.db.get_tenant(tenant_id):
+                self._send_json(HTTPStatus.NOT_FOUND, {"error": "Tenant not found"}, "/api/tenants/:id/webhooks")
+                return
+            body, err = self._read_json_body()
+            if err or body is None:
+                self._send_json(HTTPStatus.BAD_REQUEST, {"error": err or "Invalid body"}, "/api/tenants/:id/webhooks")
+                return
+            name = str(body.get("name", "")).strip()
+            channel_type = str(body.get("channel_type", "json")).strip().lower()
+            url = str(body.get("url", "")).strip()
+            if not name or channel_type not in ("teams", "slack", "json") or not url.startswith(("http://", "https://")):
+                self._send_json(
+                    HTTPStatus.BAD_REQUEST,
+                    {"error": "Valid name, channel_type ('teams'|'slack'|'json'), and http(s) url are required"},
+                    "/api/tenants/:id/webhooks",
+                )
+                return
+            wh = self.server.db.create_webhook(tenant_id, name, channel_type, url)
+            self.server.db.log_activity(str(claims["sub"]), "create_webhook", str(wh["id"]), f"{channel_type}: {name}")
+            self._send_json(HTTPStatus.CREATED, {"webhook": wh}, "/api/tenants/:id/webhooks")
             return
 
         # POST /api/tenants/{tenant_id}/audit
@@ -350,18 +553,31 @@ class CloudPulseHandler(BaseHTTPRequestHandler):
 
     def do_DELETE(self) -> None:
         path = urlparse(self.path).path
-        m = re.match(r"^/api/resources/([^/]+)$", path)
-        if m:
-            res_id = m.group(1)
+
+        m_res = re.match(r"^/api/resources/([^/]+)$", path)
+        if m_res:
+            res_id = m_res.group(1)
             claims = self._require_auth("delete_resources", "/api/resources/:id")
             if not claims:
                 return
-            deleted = self.server.db.delete_resource(res_id)
-            if not deleted:
+            if not self.server.db.delete_resource(res_id):
                 self._send_json(HTTPStatus.NOT_FOUND, {"error": "Resource not found"}, "/api/resources/:id")
                 return
             self.server.db.log_activity(str(claims["sub"]), "delete_resource", res_id, "")
             self._send_json(HTTPStatus.OK, {"deleted": res_id}, "/api/resources/:id")
+            return
+
+        m_wh = re.match(r"^/api/webhooks/(\d+)$", path)
+        if m_wh:
+            wh_id = int(m_wh.group(1))
+            claims = self._require_auth("delete_resources", "/api/webhooks/:id")
+            if not claims:
+                return
+            if not self.server.db.delete_webhook(wh_id):
+                self._send_json(HTTPStatus.NOT_FOUND, {"error": "Webhook not found"}, "/api/webhooks/:id")
+                return
+            self.server.db.log_activity(str(claims["sub"]), "delete_webhook", str(wh_id), "")
+            self._send_json(HTTPStatus.OK, {"deleted": wh_id}, "/api/webhooks/:id")
             return
 
         self._send_json(HTTPStatus.NOT_FOUND, {"error": "Endpoint not found"}, "unknown")
@@ -373,4 +589,7 @@ def create_server(config: Optional[AppConfig] = None) -> CloudPulseServer:
     if cfg.seed_on_empty:
         seed_database(db)
     metrics = MetricsRegistry()
-    return CloudPulseServer(cfg, db, metrics)
+    connectors = ConnectorRegistry()
+    connectors.register(AzureConnector())
+    connectors.register(AWSConnector())
+    return CloudPulseServer(cfg, db, metrics, connectors)
