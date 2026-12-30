@@ -1,0 +1,235 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>CloudPulse Platform | Cloud Governance, FinOps &amp; IaC Ops</title>
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <!-- Login View -->
+  <div id="loginView" class="login-view">
+    <div class="login-card">
+      <div class="brand">
+        <div class="brand-badge">CP</div>
+        <div>
+          <h1>CloudPulse Platform</h1>
+          <p class="muted">Multi-Cloud Governance, FinOps &amp; Terraform Drift Console</p>
+        </div>
+      </div>
+
+      <form id="loginForm">
+        <div class="field">
+          <label for="usernameInput">Username</label>
+          <input id="usernameInput" type="text" value="admin" required />
+        </div>
+        <div class="field">
+          <label for="passwordInput">Password</label>
+          <input id="passwordInput" type="password" value="admin123" required />
+        </div>
+        <button type="submit" class="btn btn-primary btn-full">Sign In</button>
+      </form>
+
+      <div id="loginError" class="alert error hidden"></div>
+
+      <div class="demo-accounts">
+        <span class="muted">Quick RBAC demo accounts:</span>
+        <div class="demo-pills">
+          <button type="button" class="pill-btn" data-user="admin" data-pass="admin123">Admin (Full)</button>
+          <button type="button" class="pill-btn" data-user="operator" data-pass="ops123">Operator (Audit/Write)</button>
+          <button type="button" class="pill-btn" data-user="viewer" data-pass="viewer123">Viewer (Read-Only)</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Main Console -->
+  <div id="appView" class="app-view hidden">
+    <header class="topbar">
+      <div class="topbar-left">
+        <div class="brand-badge sm">CP</div>
+        <strong>CloudPulse</strong>
+        <select id="tenantSelect" class="tenant-select" aria-label="Select Cloud Tenant"></select>
+      </div>
+      <div class="topbar-right">
+        <button id="runAuditBtn" class="btn btn-primary btn-sm" type="button">Run Compliance Audit</button>
+        <a href="/metrics" target="_blank" class="btn btn-ghost btn-sm">/metrics</a>
+        <span id="userBadge" class="role-badge">admin</span>
+        <button id="logoutBtn" class="btn btn-ghost btn-sm" type="button">Logout</button>
+      </div>
+    </header>
+
+    <main class="console-main">
+      <!-- KPI Strip -->
+      <section class="kpi-grid">
+        <div class="kpi-card">
+          <span class="kpi-label">Compliance Score</span>
+          <div class="kpi-value" id="kpiCompliance">--%</div>
+          <span class="kpi-sub" id="kpiComplianceSub">Loading...</span>
+        </div>
+        <div class="kpi-card">
+          <span class="kpi-label">Projected Monthly Spend</span>
+          <div class="kpi-value" id="kpiSpend">-- EUR</div>
+          <span class="kpi-sub" id="kpiSpendSub">Budget status</span>
+        </div>
+        <div class="kpi-card">
+          <span class="kpi-label">Right-Sizing Savings / Yr</span>
+          <div class="kpi-value accent-green" id="kpiSavings">-- EUR</div>
+          <span class="kpi-sub" id="kpiSavingsSub">0 recommendations</span>
+        </div>
+        <div class="kpi-card">
+          <span class="kpi-label">Terraform IaC Sync</span>
+          <div class="kpi-value" id="kpiDrift">--%</div>
+          <span class="kpi-sub" id="kpiDriftSub">0 drifted</span>
+        </div>
+      </section>
+
+      <!-- Tabs -->
+      <nav class="tabs" id="tabBar">
+        <button class="tab active" data-tab="finops" type="button">FinOps &amp; Cost Anomalies</button>
+        <button class="tab" data-tab="compliance" type="button">Governance &amp; Policies</button>
+        <button class="tab" data-tab="drift" type="button">Terraform Drift</button>
+        <button class="tab" data-tab="inventory" type="button">Cloud Inventory</button>
+        <button class="tab" data-tab="sla" type="button">Multi-AZ SLA Calculator</button>
+      </nav>
+
+      <!-- Tab: FinOps -->
+      <section id="tab-finops" class="tab-panel">
+        <div class="panel-grid">
+          <div class="card">
+            <div class="card-head">
+              <h3>21-Day Spend Trend &amp; Z-Score Anomalies</h3>
+              <span class="muted" id="anomalyBadge">0 anomalies</span>
+            </div>
+            <div id="costChart" class="chart-box"></div>
+          </div>
+
+          <div class="card">
+            <div class="card-head">
+              <h3>Spend by Service</h3>
+            </div>
+            <div id="serviceBreakdown" class="bars-list"></div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <h3>FinOps Right-Sizing Recommendations</h3>
+          </div>
+          <div id="recommendationsBox"></div>
+        </div>
+      </section>
+
+      <!-- Tab: Compliance -->
+      <section id="tab-compliance" class="tab-panel hidden">
+        <div class="card">
+          <div class="card-head">
+            <h3>Policy-as-Code Findings</h3>
+            <span class="muted" id="severitySummary"></span>
+          </div>
+          <div id="findingsTable"></div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <h3>Recent Persisted Audit Runs</h3>
+          </div>
+          <div id="auditsHistory"></div>
+        </div>
+      </section>
+
+      <!-- Tab: Drift -->
+      <section id="tab-drift" class="tab-panel hidden">
+        <div class="card">
+          <div class="card-head">
+            <h3>Terraform Desired State vs Live Cloud Inventory</h3>
+          </div>
+          <div id="driftList"></div>
+        </div>
+      </section>
+
+      <!-- Tab: Inventory -->
+      <section id="tab-inventory" class="tab-panel hidden">
+        <div class="card">
+          <div class="card-head">
+            <h3>Managed Cloud Resources</h3>
+            <button id="openAddResourceBtn" class="btn btn-primary btn-sm" type="button">+ Add Resource</button>
+          </div>
+          <div id="inventoryTable"></div>
+        </div>
+      </section>
+
+      <!-- Tab: SLA Calculator -->
+      <section id="tab-sla" class="tab-panel hidden">
+        <div class="panel-grid">
+          <div class="card">
+            <div class="card-head">
+              <h3>Architecture Components (Series &amp; Parallel Multi-AZ)</h3>
+            </div>
+            <div id="slaRows" class="sla-rows"></div>
+            <div class="sla-actions">
+              <button id="addSlaRowBtn" class="btn btn-ghost btn-sm" type="button">+ Add Component</button>
+              <button id="calcSlaBtn" class="btn btn-primary btn-sm" type="button">Calculate Composite SLA</button>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-head">
+              <h3>Availability &amp; Error Budget Result</h3>
+            </div>
+            <div id="slaResult" class="sla-result">
+              <p class="muted">Click "Calculate Composite SLA" to compute composite uptime and downtime budgets.</p>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- Add Resource Modal -->
+  <div id="resourceModal" class="modal hidden">
+    <div class="modal-card">
+      <h3>Add Cloud Resource</h3>
+      <form id="resourceForm">
+        <div class="field">
+          <label for="resName">Resource Name</label>
+          <input id="resName" type="text" placeholder="func-alerts-prod" required />
+        </div>
+        <div class="field-row">
+          <div class="field">
+            <label for="resType">Resource Type</label>
+            <input id="resType" type="text" value="Microsoft.Web/sites" required />
+          </div>
+          <div class="field">
+            <label for="resSku">SKU</label>
+            <input id="resSku" type="text" value="Y1" required />
+          </div>
+        </div>
+        <div class="field-row">
+          <div class="field">
+            <label for="resCost">Monthly Cost (EUR)</label>
+            <input id="resCost" type="number" step="0.01" value="45" required />
+          </div>
+          <div class="field">
+            <label for="resCpu">Avg CPU (%)</label>
+            <input id="resCpu" type="number" step="0.1" value="28" required />
+          </div>
+        </div>
+        <div class="checkbox-grid">
+          <label><input id="resHttps" type="checkbox" checked /> HTTPS Only</label>
+          <label><input id="resPublic" type="checkbox" /> Public Access</label>
+          <label><input id="resRbac" type="checkbox" checked /> RBAC Enabled</label>
+          <label><input id="resBackup" type="checkbox" checked /> Backup Enabled</label>
+        </div>
+        <div class="modal-actions">
+          <button id="closeModalBtn" class="btn btn-ghost" type="button">Cancel</button>
+          <button type="submit" class="btn btn-primary">Save Resource</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <div id="toast" class="toast hidden"></div>
+  <script src="/static/app.js"></script>
+</body>
+</html>

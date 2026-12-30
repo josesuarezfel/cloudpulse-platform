@@ -1,0 +1,98 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: cloudpulse
+  labels:
+    app.kubernetes.io/name: cloudpulse
+    environment: prod
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: cloudpulse-web
+  namespace: cloudpulse
+  labels:
+    app: cloudpulse-web
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: cloudpulse-web
+  template:
+    metadata:
+      labels:
+        app: cloudpulse-web
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/path: "/metrics"
+        prometheus.io/port: "8080"
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        fsGroup: 1000
+      containers:
+        - name: cloudpulse
+          image: ghcr.io/josesuarezfel/cloudpulse-platform:latest
+          ports:
+            - containerPort: 8080
+          env:
+            - name: CLOUDPULSE_ENV
+              value: "production"
+            - name: CLOUDPULSE_JWT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: cloudpulse-secrets
+                  key: jwt-secret
+          resources:
+            requests:
+              cpu: "100m"
+              memory: "128Mi"
+            limits:
+              cpu: "500m"
+              memory: "512Mi"
+          livenessProbe:
+            httpGet:
+              path: /api/health
+              port: 8080
+            initialDelaySeconds: 5
+            periodSeconds: 15
+          readinessProbe:
+            httpGet:
+              path: /api/health
+              port: 8080
+            initialDelaySeconds: 3
+            periodSeconds: 10
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: cloudpulse-web
+  namespace: cloudpulse
+spec:
+  type: ClusterIP
+  selector:
+    app: cloudpulse-web
+  ports:
+    - name: http
+      port: 80
+      targetPort: 8080
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: cloudpulse-web-hpa
+  namespace: cloudpulse
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: cloudpulse-web
+  minReplicas: 2
+  maxReplicas: 6
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: 70

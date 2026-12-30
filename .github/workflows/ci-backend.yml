@@ -1,0 +1,24 @@
+name: Backend & Integration CI
+
+on:
+  push:
+    branches: ["main"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Syntax, Unit & Live HTTP Integration Tests
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Compile Python Bytecode
+        run: python3 -m compileall -q cloudpulse tests
+
+      - name: Run Full Test Suite
+        run: python3 -m unittest discover -s tests -v

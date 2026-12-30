@@ -1,0 +1,44 @@
+name: Terraform Multi-Cloud CI
+
+on:
+  push:
+    branches: ["main"]
+    paths:
+      - "infra/terraform/**"
+      - ".github/workflows/ci-terraform.yml"
+  pull_request:
+    paths:
+      - "infra/terraform/**"
+      - ".github/workflows/ci-terraform.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    name: Format & Validate Azure + AWS Modules
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: "1.9.8"
+
+      - name: Terraform Format Check
+        run: terraform fmt -check -recursive infra/terraform/
+
+      - name: Validate Azure Module
+        working-directory: infra/terraform/modules/azure-cloudpulse
+        run: |
+          terraform init -backend=false
+          terraform validate
+
+      - name: Validate AWS Module
+        working-directory: infra/terraform/modules/aws-cloudpulse
+        run: |
+          terraform init -backend=false
+          terraform validate
