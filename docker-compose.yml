@@ -20,8 +20,23 @@ services:
       - "9090:9090"
     volumes:
       - ./infra/observability/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./infra/observability/alerts.yml:/etc/prometheus/alerts.yml:ro
     depends_on:
       - cloudpulse
+
+  grafana:
+    image: grafana/grafana:11.2.0
+    container_name: cloudpulse-grafana
+    restart: unless-stopped
+    ports:
+      - "3000:3000"
+    environment:
+      - GF_SECURITY_ADMIN_USER=admin
+      - GF_SECURITY_ADMIN_PASSWORD=${GRAFANA_ADMIN_PASSWORD:-cloudpulse}
+    volumes:
+      - ./infra/observability/grafana-dashboard.json:/var/lib/grafana/dashboards/cloudpulse.json:ro
+    depends_on:
+      - prometheus
 
 volumes:
   cloudpulse-data:

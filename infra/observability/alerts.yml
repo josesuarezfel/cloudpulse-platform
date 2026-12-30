@@ -1,0 +1,29 @@
+groups:
+  - name: cloudpulse.rules
+    rules:
+      - alert: CloudPulseHighErrorRate
+        expr: sum(rate(cloudpulse_http_requests_total{status=~"5.."}[5m])) > 0.05
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "CloudPulse API 5xx error rate elevated"
+          description: "HTTP 5xx error rate exceeded threshold over the last 5 minutes."
+
+      - alert: CloudPulseAlertsSpike
+        expr: increase(cloudpulse_alerts_generated_total[15m]) > 10
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: "High volume of CloudPulse governance/FinOps alerts"
+          description: "More than 10 operational alerts were generated within 15 minutes."
+
+      - alert: CloudPulseDown
+        expr: up{job="cloudpulse-platform"} == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "CloudPulse scrape target unreachable"
+          description: "Prometheus cannot scrape /metrics from CloudPulse."
